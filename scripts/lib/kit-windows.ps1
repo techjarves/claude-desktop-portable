@@ -1,7 +1,6 @@
 # Main program for windows.bat (Windows PowerShell 5.1 or newer).
-# Never touches your installed Claude app: nothing is written into Claude Desktop's folders,
-# registry keys or policies, and it is never started with gateway environment variables.
-# Everything the kit creates stays in the kit folder, except temporary build files in %TEMP%.
+# Installs Claude Desktop if missing. Existing Claude apps, settings and policies are left alone.
+# Claude Desktop is started without gateway environment variables.
 param([Parameter(Mandatory = $true)][string]$Kit)
 
 $ErrorActionPreference = 'Stop'
@@ -331,14 +330,46 @@ function Show-DesktopHelp {
   Say '  Keep this kit window open while you use it: the gateway runs here.'
   Say ''
 }
-function Open-Desktop {
+function Find-Desktop {
   $app = Get-StartApps -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'Claude' } | Select-Object -First 1
-  if ($app) { Step 'Opening Claude Desktop'; Start-Process "shell:AppsFolder\$($app.AppID)"; return }
+  if ($app) { return "shell:AppsFolder\$($app.AppID)" }
+  $msix = Get-AppxPackage -Name 'Claude' -ErrorAction SilentlyContinue |
+    Where-Object { $_.PackageFamilyName -eq 'Claude_pzs8sxrjxfjjc' } | Select-Object -First 1
+  if ($msix) { return "shell:AppsFolder\$($msix.PackageFamilyName)!Claude" }
   $exe = "$env:LOCALAPPDATA\AnthropicClaude\claude.exe"
-  if (Test-Path -LiteralPath $exe) { Step 'Opening Claude Desktop'; Start-Process -FilePath $exe; return }
-  Say 'Claude Desktop is not installed on this computer.'
-  Say '  Install it once from https://claude.com/download (Windows cannot run it from a USB drive).'
-  Start-Process 'https://claude.com/download'
+  if (Test-Path -LiteralPath $exe) { return $exe }
+}
+
+function Install-Desktop {
+  if (Find-Desktop) { return $true }
+  try {
+    Step 'Claude Desktop is missing. Installing it now.'
+    $arch = if ($cpu -eq 'ARM64') { 'arm64' } else { 'x64' }
+    $temp = Join-Path $env:TEMP ("claude-desktop-" + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $temp | Out-Null
+    $package = Join-Path $temp 'Claude.msix'
+    $url = "$($V['CLAUDE_DESKTOP_DOWNLOAD'])/win32/$arch/msix/latest/redirect"
+    Say '    downloading Claude.msix ...'
+    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $package -TimeoutSec 600 | Out-Null
+    # Windows validates the MSIX signature and installs it for the current user.
+    if (-not (Find-Desktop)) { Add-AppxPackage -Path $package }
+    Step 'Claude Desktop is installed.'
+    return $true
+  } catch {
+    Warn "Claude Desktop setup failed: $($_.Exception.Message)"
+    return $false
+  } finally {
+    if ($temp) { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
+  }
+}
+
+function Open-Desktop {
+  if (-not (Install-Desktop)) { return }
+  $app = Find-Desktop
+  if (-not $app) { Warn 'Claude Desktop could not be found after setup. Try opening Claude from the Start menu.'; return }
+  Step 'Opening Claude Desktop'
+  if ($app.StartsWith('shell:')) { Start-Process -FilePath 'explorer.exe' -ArgumentList $app }
+  else { Start-Process -FilePath $app }
 }
 
 # ---------- Claude Code terminal (isolated from your own %USERPROFILE%\.claude) ----------
@@ -364,6 +395,7 @@ function Open-KitTerminal {
 
 # ---------- main ----------
 try {
+  if (-not (Install-Desktop)) { Warn 'Use option 2 to retry Claude Desktop setup.' }
   Start-Gateway
   Confirm-Key
   Write-DesktopConfig

@@ -21,7 +21,7 @@ for t in $TARGETS; do
   fi
 done
 echo "    runtime/   = Node, Python, Git, FreeLLMAPI and Claude Code for EVERY system (re-downloaded on next run)"
-echo "    data/      = Claude Code history and settings, logs, Claude Desktop import file"
+echo "    data/      = Claude Code history and settings, logs, and the kit Claude window's chats and projects"
 echo "    workspace/ = YOUR PROJECT FILES in the kit. Copy anything you want to keep first!"
 echo
 echo "KEPT: models/  (FreeLLMAPI database, provider keys, encryption key, unified key)"

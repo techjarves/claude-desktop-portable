@@ -9,7 +9,6 @@ Plug in a USB drive on Windows, macOS or Linux, run one script, start coding.
 ![macOS](https://img.shields.io/badge/macOS-11%2B-000000?logo=apple&logoColor=white)
 ![Linux](https://img.shields.io/badge/Linux-glibc-FCC624?logo=linux&logoColor=black)
 ![Drive](https://img.shields.io/badge/drive-exFAT-6E6E6E)
-![Install](https://img.shields.io/badge/install-none-2EA44F)
 
 </div>
 
@@ -19,7 +18,7 @@ Plug in a USB drive on Windows, macOS or Linux, run one script, start coding.
 
 Claude Desktop Portable is a self-contained folder. It runs [Claude Code](https://code.claude.com) against your own copy of [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi), a local gateway that sends each request to free-tier models from dozens of LLM providers.
 
-You can keep the folder on a USB stick, an external disk or an internal drive. Everything it needs comes inside it: Node.js, Python, Git, the gateway and Claude Code. Nothing is installed system-wide, and your existing Claude app is never modified.
+You can keep the folder on a USB stick, an external disk or an internal drive. Setup puts Node.js, Python, Git, the gateway and Claude Code inside the kit. It also downloads and installs Claude Desktop if the launcher cannot find it.
 
 > [!IMPORTANT]
 > **The answers come from free models, not from Claude.** The kit runs the Claude Code *tool* on models you enable in FreeLLMAPI (Gemini, Groq, and others). Free tiers have rate limits, and FreeLLMAPI moves to another provider when one is busy. FreeLLMAPI describes itself as for personal experimentation, and each provider's own terms still apply.
@@ -29,12 +28,12 @@ You can keep the folder on a USB stick, an external disk or an internal drive. E
 - **One folder, three systems.** The same folder runs on Windows, macOS (Apple Silicon and Intel) and Linux (x64 and arm64).
 - **Set up once per system.** The first run on a system downloads only that system's tools. Later runs start in about 3 seconds.
 - **Copy it anywhere.** Drive letters, mount points and paths with spaces all work. Your keys and settings travel with the folder.
-- **Nothing installed on the computer.** No admin rights, no PATH changes, no global packages. Build caches go to the system temp folder and are deleted afterwards.
+- **Automatic Claude Desktop setup.** The launcher fetches the official installer for this computer when Claude Desktop is missing. Installing the Linux desktop app can require sudo.
 - **Your Claude app stays untouched.** Your Claude Desktop settings, sign-in and chats are left exactly as they are. The kit's Claude Code keeps its own history in the folder.
-- **Verified downloads.** Every component is pinned to a version and checked against a SHA-256 checksum before use.
+- **Verified downloads.** The runtime uses pinned versions and SHA-256 or package integrity checks. The Claude Desktop setup uses the current official installer, with macOS and Windows signature checks and a published package checksum on Linux.
 - **Works on exFAT.** Drive limits such as missing symlinks are handled automatically.
 - **Resumes after failures.** An interrupted setup continues from where it stopped.
-- **One-step reset.** Reset wipes everything except your keys.
+- **One-step reset.** Reset clears the kit’s generated folders and keeps your keys.
 
 ## How it works
 
@@ -47,7 +46,7 @@ flowchart LR
         M[("models/<br/>keys &amp; settings")] --- G
     end
     C -- Anthropic Messages API --> G
-    D["Claude Desktop<br/>(optional, manual)"] -. gateway mode .-> G
+    D["Claude Desktop kit window<br/>(own data folder)"] -- gateway mode --> G
     G --> P["Free LLM providers<br/>Gemini · Groq · ..."]
 ```
 
@@ -67,27 +66,46 @@ flowchart LR
    | macOS | In Terminal: `bash /Volumes/<drive>/claude-desktop-portable/mac.sh` |
    | Linux | `bash /media/<you>/<drive>/claude-desktop-portable/linux.sh` |
 
-4. **First run only.** The kit sets itself up, which takes 5 to 15 minutes. Then the FreeLLMAPI dashboard opens in your browser:
+4. **First run only.** The kit sets up its tools and installs Claude Desktop if it is missing. The Desktop download can add a few minutes. Then the FreeLLMAPI dashboard opens in your browser:
    1. Create the dashboard account.
    2. On the **Keys** page, add API keys for the free providers you want.
    3. Copy your unified key (`freellmapi-…`) and paste it into the kit window.
-5. Pick **Claude Code terminal** from the menu and type `claude`.
+5. Pick **option 2** to open the kit's own Claude Desktop window, already connected to the gateway, or **Claude Code terminal** and type `claude` to use the gateway from the terminal.
 
 ```
 Claude Code portable kit  (mac-arm64, gateway http://127.0.0.1:3001)
   [1] Open the FreeLLMAPI dashboard (providers, keys, models)
-  [2] Open Claude Desktop
+  [2] Open the kit's Claude Desktop window (uses the gateway; chats stay in the kit)
   [3] Claude Code terminal (uses the gateway)
   [4] Set or change the FreeLLMAPI key
-  [5] How to use the gateway in Claude Desktop
+  [5] How to use the gateway in your own Claude Desktop instead
   [q] Stop the gateway and quit
 ```
 
 Keep the kit window open while you work, because the gateway runs there. Quit with **`q`** before you unplug the drive.
 
-## Using it with Claude Desktop (optional)
+## Claude Desktop: the kit window
 
-The kit **never configures Claude Desktop for you**. If you want the free gateway inside the desktop app, connect it yourself:
+On **macOS and Linux**, menu option 2 opens a **second, separate Claude Desktop window**. It's already connected to the gateway, so there's nothing to import or sign in to.
+
+- It runs the installed Claude Desktop with its own data folder, `data/claude-desktop/<system>/`, on the drive. Its chats, projects and settings stay in the kit and move with the folder. They were tested surviving a move to another path and running from exFAT.
+- **Your own Claude app is not changed.** Its sign-in, settings and chats stay where they are. Both apps can run at the same time.
+- The kit writes the gateway settings into the kit window's folder before every start. The app locks the key to each computer's keychain, so a fresh copy is needed on every computer.
+- Keep the kit terminal open while you use the window, because the gateway runs there.
+
+Things to know:
+
+| | |
+|---|---|
+| Drive space | The first chat downloads the app's Cowork VM image, about 7 GB, plus about 300 MB of Claude Code into the kit window's folder. Plan for **8–9 GB free**. To get the space back, close the window and delete `data/claude-desktop/<system>/Claude-3p/vm_bundles/`. The app downloads it again when needed. |
+| macOS Dock | If only the kit window is running, clicking the Claude icon brings up the kit window. To open your normal app as well, quit the kit window first, or run `open -n -a Claude`. |
+| macOS logs | Claude Desktop always writes its gateway-mode logs to `~/Library/Logs/Claude-3p`, and the kit can't change that. These are log files only, not chats or settings. |
+| Windows | Claude Desktop on Windows always keeps gateway-mode data in `%LOCALAPPDATA%\Claude-3p`, whatever data folder it's given. So on Windows, option 2 opens your normal app, and you connect it by hand (below). |
+| Reset | The kit window's chats live in `data/`, so a reset deletes them. Close the kit window before you reset. |
+
+### Use the gateway in your own Claude Desktop instead (manual)
+
+If you'd rather have the gateway in your normal app (this is the only way on Windows):
 
 1. Open **Claude Desktop → Developer → Configure Third-Party Inference**.
 2. Choose **Import configuration** and select `data/claude-desktop/freellmapi-gateway.json`. The kit writes this file. Or enter the values by hand:
@@ -102,14 +120,16 @@ Claude Desktop has two separate modes: your normal Claude.ai sign-in, and third-
 
 | System | Where Claude Desktop runs |
 |---|---|
-| Windows | It must be installed on each PC once, from [claude.com/download](https://claude.com/download). |
-| macOS | It uses the installed `Claude.app`, or a `Claude.app` you place in `runtime/mac-<arch>/` to run it from the drive. |
-| Linux (beta) | It uses an installed `claude-desktop`. If there isn't one, the kit can unpack Anthropic's official `.deb` into the folder with no sudo. That copy runs with `--no-sandbox`, because a removable drive can't hold the setuid sandbox helper. |
+| Windows | Setup installs the official MSIX for the current user. |
+| macOS | Setup installs into `~/Applications`. It can also use a `Claude.app` you place in `runtime/mac-<arch>/`. |
+| Linux (beta) | Setup installs Anthropic's official `.deb` via `apt-get` on Ubuntu or Debian. It can also open an existing kit copy. |
+
+If the Desktop install fails, the rest of the kit remains available. Choose **option 2** to retry.
 
 ## Moving between computers
 
-- **Same system type:** plug in and run, with nothing to set up.
-- **New system type:** the first run builds `runtime/<new-system>/` once. Your FreeLLMAPI account, provider keys and Claude Code history come with you.
+- **Same system type:** the portable runtime is ready. On a new computer, setup installs Claude Desktop if it is missing.
+- **New system type:** the first run builds `runtime/<new-system>/` once. Your FreeLLMAPI account, provider keys and Claude Code history come with you. The kit window keeps one data folder per system (`data/claude-desktop/mac/`, `linux/`), so its chats move between Macs, or between Linux PCs, but not from a Mac to Linux.
 - **One computer at a time.** The gateway's database must not be opened twice. If the kit wasn't shut down cleanly elsewhere, it warns you before continuing.
 
 ## Folder layout
@@ -130,13 +150,14 @@ claude-desktop-portable/
 │   ├── mac-arm64/  mac-x64/
 │   └── linux-x64/  linux-arm64/
 ├── models/                FreeLLMAPI database, encrypted provider keys, kit.env (git-ignored)
-├── data/                  Claude Code history and settings, logs, Desktop import file (git-ignored)
+├── data/                  Claude Code history, logs, Desktop import file and the kit window's
+│                          Claude Desktop data in claude-desktop/<system>/ (git-ignored)
 └── workspace/             your projects; the Claude Code terminal starts here (git-ignored)
 ```
 
 ## What gets installed
 
-Everything is installed into `runtime/<system>/` and pinned in [`scripts/versions.env`](scripts/versions.env):
+The portable runtime components live in `runtime/<system>/` and are pinned in [`scripts/versions.env`](scripts/versions.env):
 
 | Component | Version | Source |
 |---|---|---|
@@ -150,7 +171,7 @@ Disk use is roughly 1.0 to 1.5 GB per system, depending on the drive's cluster s
 
 ## Reset
 
-Reset removes everything the kit created **except `models/`**. Your FreeLLMAPI account, provider keys and encryption key are kept.
+Reset removes the kit’s generated folders and keeps `models/`, including your FreeLLMAPI account, provider keys and encryption key. Claude Desktop installed on the computer stays available after reset.
 
 ```bash
 bash scripts/reset.sh       # macOS and Linux
@@ -204,6 +225,8 @@ Alpine and other musl-based distributions aren't supported. On macOS, an NTFS dr
 | Platform | Status |
 |---|---|
 | macOS (Apple Silicon) | Tested end-to-end from an exFAT drive: setup, resume, gateway, Claude Code, relocation, reset |
+| macOS kit window (option 2) | Tested on Apple Silicon: separate instance, gateway mode, chats kept after moving the folder, runs from exFAT |
+| Automatic Claude Desktop install | Implemented; not yet tested on any system |
 | macOS (Intel) | Same scripts as Apple Silicon; not yet tested on Intel hardware |
 | Linux | Implemented; not yet tested |
 | Windows | Implemented; not yet tested |

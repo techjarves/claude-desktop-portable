@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Main program for mac.sh and linux.sh.  Usage: kit-unix.sh <mac|linux> <kit-root>
 #
-# Never touches your installed Claude app: it writes nothing into Claude Desktop's folders,
-# settings or policies, and never starts it with gateway environment variables. Everything
-# the kit creates stays inside the kit folder, except temporary build files in the system temp folder.
+# Installs Claude Desktop if missing. Existing Claude apps, settings and policies are left alone.
+# Claude Desktop is started without gateway environment variables.
 
 set -u
 LIB="$(cd "$(dirname "$0")" && pwd -P)"
@@ -132,7 +131,7 @@ ensure_key() {
   done
 }
 
-# ---------- Claude Desktop (optional; the kit never configures it for you) ----------
+# ---------- Claude Desktop (your own app is never configured by the kit) ----------
 write_desktop_config() {
   local f="$DATA/claude-desktop/freellmapi-gateway.json"
   [ -n "${KEY:-}" ] || { rm -f "$f"; return 0; }
@@ -160,8 +159,9 @@ desktop_app() {  # prints how to start Claude Desktop on this machine, empty if 
 
 show_desktop_help() {
   say ""
-  say "${C_B}Use the gateway in Claude Desktop (optional, your choice)${C_0}"
-  say "  The kit does not change your Claude app. Claude Desktop has two modes: your normal"
+  say "${C_B}Use the gateway in your own Claude Desktop (optional, your choice)${C_0}"
+  say "  Option 2 already opens a separate kit window that uses the gateway. Only do this if you"
+  say "  want the gateway inside your normal Claude app. Claude Desktop has two modes: your normal"
   say "  Claude.ai sign-in, or a third-party gateway. Each mode keeps its own chat list; switching"
   say "  hides the other mode's chats but does not delete them, and you can switch back."
   say "  To add the gateway: Claude Desktop > Developer > Configure Third-Party Inference >"
@@ -175,82 +175,134 @@ show_desktop_help() {
   say ""
 }
 
-open_desktop() {
-  local app; app="$(desktop_app)"
-  if [ -n "$app" ]; then
-    step "Opening Claude Desktop ($app)"
-    # Started without any gateway variables, exactly as if you had clicked its icon.
-    if [ "$OS" = mac ]; then open "$app"
-    else
-      case "$app" in
-        "$RT"/*) (env -u ANTHROPIC_BASE_URL -u ANTHROPIC_AUTH_TOKEN "$app" --no-sandbox >>"$DATA/logs/claude-desktop.log" 2>&1 &) ;;
-        *)       (env -u ANTHROPIC_BASE_URL -u ANTHROPIC_AUTH_TOKEN "$app" >/dev/null 2>&1 &) ;;
-      esac
-    fi
-    return
-  fi
-  say "Claude Desktop is not installed on this computer."
+ensure_desktop() (
+  [ -z "$(desktop_app)" ] || return 0
+  step "Claude Desktop is missing. Installing it now."
+  make_tmp
+  trap 'clean_tmp' EXIT
   if [ "$OS" = mac ]; then
-    say "  Install it from https://claude.com/download (one time per Mac), or put Claude.app in"
-    say "  runtime/$PLAT/ to run it straight from the drive."
-    open_url "https://claude.com/download"
+    install_desktop_mac "$HOME/Applications"
   else
-    say "  [1] Show the official install commands (needs sudo, Ubuntu 22.04+ / Debian 12+)"
-    say "  [2] Unpack it into the kit, no install (runtime/$PLAT/claude-desktop, about 600 MB)"
-    printf 'Choice [1/2, Enter = cancel]: '; read -r c
-    case "$c" in
-      1) say "  sudo curl -fsSLo /usr/share/keyrings/claude-desktop-archive-keyring.asc https://downloads.claude.ai/claude-desktop/key.asc"
-         say "  echo \"deb [arch=amd64,arm64 signed-by=/usr/share/keyrings/claude-desktop-archive-keyring.asc] $CLAUDE_DESKTOP_APT stable main\" | sudo tee /etc/apt/sources.list.d/claude-desktop.list"
-         say "  sudo apt update && sudo apt install claude-desktop" ;;
-      2) unpack_desktop_linux && open_desktop ;;
-    esac
+    install_desktop_linux
   fi
+)
+
+install_desktop_mac() (
+  local mount="$KIT_TMP/mount" apps="$1" stage="" dmg_arch=universal
+  [ "$ARCH" != arm64 ] || dmg_arch=arm64
+  # Stage on the Mac's filesystem so the bundle keeps its framework symlinks.
+  trap '[ -z "$stage" ] || rm -rf "$stage"; hdiutil detach "$mount" -quiet 2>/dev/null || true' EXIT
+  download "$CLAUDE_DESKTOP_DOWNLOAD/darwin/$dmg_arch/dmg/latest/redirect" "$KIT_TMP/Claude.dmg" ""
+  mkdir "$mount" || return 1
+  hdiutil attach "$KIT_TMP/Claude.dmg" -mountpoint "$mount" -readonly -nobrowse -quiet </dev/null || return 1
+  mkdir -p "$apps" || return 1
+  stage="$(mktemp -d "$apps/.claude-kit.XXXXXX")" || return 1
+  ditto "$mount/Claude.app" "$stage/Claude.app" || return 1
+  codesign --verify --deep --strict -R='anchor apple generic and certificate leaf[subject.OU] = "Q6L2SF6YDW" and identifier "com.anthropic.claudefordesktop"' \
+    "$stage/Claude.app" || return 1
+  [ -z "$(desktop_app)" ] || return 0
+  mv -n "$stage/Claude.app" "$apps/" || return 1
+  [ -x "$apps/Claude.app/Contents/MacOS/Claude" ] || return 1
+  step "Claude Desktop is ready in $apps"
+)
+
+install_desktop_linux() {
+  local darch=amd64
+  [ "$ARCH" != arm64 ] || darch=arm64
+  command -v apt-get >/dev/null || {
+    warn "Claude Desktop setup requires Ubuntu or Debian with apt-get."
+    return 1
+  }
+  local elevate=()
+  if [ "$(id -u)" -ne 0 ]; then
+    command -v sudo >/dev/null || { warn "sudo is required to install Claude Desktop."; return 1; }
+    elevate=(sudo)
+  fi
+
+  download "$CLAUDE_DESKTOP_APT/dists/stable/main/binary-$darch/Packages" "$KIT_TMP/Packages" ""
+  local info file sha
+  info="$("$RT/python/bin/python3" - "$KIT_TMP/Packages" <<'PYCODE'
+from pathlib import Path
+import re
+import sys
+
+packages = []
+for paragraph in Path(sys.argv[1]).read_text(encoding="utf-8").split("\n\n"):
+    fields = dict(re.findall(r"^(\w[\w-]*): (.*)$", paragraph, re.M))
+    filename, checksum = fields.get("Filename", ""), fields.get("SHA256", "")
+    if fields.get("Package") == "claude-desktop" and filename.startswith("pool/"):
+        if re.fullmatch(r"[0-9a-f]{64}", checksum):
+            version = tuple(map(int, re.findall(r"\d+", fields["Version"])))
+            packages.append((version, filename, checksum))
+if packages:
+    _, filename, checksum = max(packages)
+    print(filename, checksum)
+PYCODE
+)" || return 1
+  [ -n "$info" ] || { warn "Could not read the Claude Desktop package list."; return 1; }
+  file="${info% *}"; sha="${info#* }"
+  download "$CLAUDE_DESKTOP_APT/$file" "$KIT_TMP/claude-desktop.deb" "$sha"
+  [ -z "$(desktop_app)" ] || return 0
+  "${elevate[@]}" apt-get install -y --no-remove "$KIT_TMP/claude-desktop.deb" || return 1
+  step "Claude Desktop is installed."
 }
 
-unpack_desktop_linux() {
-  local darch; [ "$ARCH" = x64 ] && darch=amd64 || darch=arm64
-  make_tmp
-  step "Fetching Claude Desktop for Linux ($darch) from Anthropic's apt repository"
-  download "$CLAUDE_DESKTOP_APT/dists/stable/main/binary-$darch/Packages" "$KIT_TMP/Packages" ""
-  # Newest version listed: its file name and SHA-256 (checked below).
-  local info; info="$("$RT/python/bin/python3" - "$KIT_TMP/Packages" <<'PY'
-import sys, re
-blocks = open(sys.argv[1], encoding="utf-8").read().split("\n\n")
-best = None
-for b in blocks:
-    f = dict(re.findall(r"^(\w[\w-]*): (.*)$", b, re.M))
-    if f.get("Package") != "claude-desktop": continue
-    v = tuple(int(x) for x in re.findall(r"\d+", f.get("Version", "0")))
-    if best is None or v > best[0]: best = (v, f["Filename"], f["SHA256"])
-if best: print(best[1], best[2])
-PY
-)"
-  [ -n "$info" ] || { clean_tmp; warn "could not read the Claude Desktop package list"; return 1; }
-  local file sha; file="${info% *}"; sha="${info#* }"
-  download "$CLAUDE_DESKTOP_APT/$file" "$KIT_TMP/claude-desktop.deb" "$sha"
-  say "    unpacking ..."
-  "$RT/python/bin/python3" - "$KIT_TMP/claude-desktop.deb" "$KIT_TMP/cd" <<'PY' || { clean_tmp; warn "unpacking failed"; return 1; }
-import sys, io, tarfile
-deb, out = sys.argv[1], sys.argv[2]
-data = open(deb, "rb").read()
-assert data[:8] == b"!<arch>\n"
-pos = 8
-while pos < len(data):
-    name = data[pos:pos+16].decode().strip().rstrip("/")
-    size = int(data[pos+48:pos+58].decode().strip())
-    body = data[pos+60:pos+60+size]
-    pos += 60 + size + (size % 2)
-    if name.startswith("data.tar"):
-        with tarfile.open(fileobj=io.BytesIO(body)) as t:
-            members = [m for m in t.getmembers() if m.name.lstrip("./").startswith("usr/lib/claude-desktop/")]
-            t.extractall(out, members=members, filter="tar")
-        break
-PY
-  copy_tree "$KIT_TMP/cd/usr/lib/claude-desktop" "$RT/claude-desktop"
-  chmod +x "$RT/claude-desktop/claude-desktop" 2>/dev/null || true
-  clean_tmp
-  say "    Claude Desktop unpacked into runtime/$PLAT/claude-desktop"
-  say "    (runs with --no-sandbox, because a USB drive cannot hold the setuid sandbox helper)"
+# The kit window: a second Claude Desktop instance with its own data folder on the drive
+# (--user-data-dir). Its chats, projects and settings live in data/claude-desktop/<os>/,
+# so they travel with the folder. Your own Claude app, its sign-in and its chats are separate.
+KIT_PROFILE="$DATA/claude-desktop/$OS/Claude"
+
+kit_window_running() {
+  ps -axo command= 2>/dev/null | grep -F -- "--user-data-dir=$KIT_PROFILE" | grep -vqF grep
+}
+
+# Point the kit window at the gateway. Written before every start because the app re-seals
+# the key with this computer's keychain, which another computer cannot read.
+write_kit_window_config() {
+  local lib="$KIT_PROFILE-3p/configLibrary" idf="$DATA/claude-desktop/kit-window-id" id
+  id="$(cat "$idf" 2>/dev/null)"
+  if ! printf '%s' "$id" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'; then
+    id="$("$RT/node/bin/node" -e 'console.log(require("crypto").randomUUID())')" || return 1
+    printf '%s\n' "$id" > "$idf"
+  fi
+  mkdir -p "$KIT_PROFILE" "$lib" || return 1
+  printf '{"appliedId":"%s","entries":[{"id":"%s","name":"FreeLLMAPI (portable kit)","provider":"gateway"}]}\n' \
+    "$id" "$id" > "$lib/_meta.json" || return 1
+  cat > "$lib/$id.json" <<EOF
+{
+  "inferenceProvider": "gateway",
+  "inferenceGatewayBaseUrl": "$BASE",
+  "inferenceGatewayApiKey": "$KEY",
+  "inferenceGatewayAuthScheme": "bearer"
+}
+EOF
+  chmod 600 "$lib/$id.json" "$lib/_meta.json" 2>/dev/null || true
+}
+
+open_desktop() {
+  local app
+  [ -n "${KEY:-}" ] || { warn "Add your FreeLLMAPI key first (option 4)."; return 1; }
+  ensure_desktop || { warn "Claude Desktop setup failed. See https://claude.com/download for manual installation."; return 1; }
+  app="$(desktop_app)"
+  [ -n "$app" ] || { warn "Claude Desktop could not be found after setup."; return 1; }
+  # Never start a second copy on the same data folder: on macOS nothing stops it, and two
+  # copies writing the same chats can damage them.
+  if kit_window_running; then
+    say "The kit's Claude window is already open. Switch to it (it uses the gateway models)."
+    return 0
+  fi
+  write_kit_window_config || { warn "Could not write the kit window settings in $KIT_PROFILE-3p"; return 1; }
+  step "Opening the kit's Claude window (gateway $BASE)"
+  say "    Data folder: $KIT_PROFILE-3p"
+  say "    Your own Claude app is not changed and keeps its own chats."
+  if [ "$OS" = mac ]; then
+    open -n -a "$app" --args --user-data-dir="$KIT_PROFILE"
+  else
+    case "$app" in
+      "$RT"/*) (env -u ANTHROPIC_BASE_URL -u ANTHROPIC_AUTH_TOKEN "$app" --no-sandbox --user-data-dir="$KIT_PROFILE" >>"$DATA/logs/claude-desktop.log" 2>&1 &) ;;
+      *)       (env -u ANTHROPIC_BASE_URL -u ANTHROPIC_AUTH_TOKEN "$app" --user-data-dir="$KIT_PROFILE" >>"$DATA/logs/claude-desktop.log" 2>&1 &) ;;
+    esac
+  fi
 }
 
 # ---------- Claude Code terminal (isolated from your own ~/.claude) ----------
@@ -295,6 +347,7 @@ tidy_mac_files() {
 init_settings
 trap 'stop_gateway; tidy_mac_files; exit 130' INT TERM HUP
 trap 'stop_gateway; tidy_mac_files' EXIT
+ensure_desktop || warn "Claude Desktop setup failed. Use option 2 to retry."
 start_gateway
 ensure_key
 write_desktop_config
@@ -303,10 +356,10 @@ while :; do
   say ""
   say "${C_B}Claude Code portable kit${C_0}  ($PLAT, gateway $BASE)"
   say "  [1] Open the FreeLLMAPI dashboard (providers, keys, models)"
-  say "  [2] Open Claude Desktop"
+  say "  [2] Open the kit's Claude Desktop window (uses the gateway; chats stay in the kit)"
   say "  [3] Claude Code terminal (uses the gateway)"
   say "  [4] Set or change the FreeLLMAPI key"
-  say "  [5] How to use the gateway in Claude Desktop"
+  say "  [5] How to use the gateway in your own Claude Desktop instead"
   say "  [q] Stop the gateway and quit"
   printf 'Choice: '
   read -r choice || break
