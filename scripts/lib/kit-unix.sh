@@ -258,6 +258,11 @@ kit_window_running() {
 
 # Point the kit window at the gateway. Written before every start because the app re-seals
 # the key with this computer's keychain, which another computer cannot read.
+# The kit window runs your installed Claude app, so three settings keep it off shared state
+# (same as on Windows):
+#   isLocalDevMcpEnabled=false  do not register its browser-extension helper with your browsers
+#   disableAutoUpdates=true     do not update your installed Claude app
+#   desktopHome=no-vm           chat and Code only: no Cowork VM, so no ~7 GB download to the drive
 write_kit_window_config() {
   local lib="$KIT_PROFILE-3p/configLibrary" idf="$DATA/claude-desktop/kit-window-id" id
   id="$(cat "$idf" 2>/dev/null)"
@@ -273,7 +278,10 @@ write_kit_window_config() {
   "inferenceProvider": "gateway",
   "inferenceGatewayBaseUrl": "$BASE",
   "inferenceGatewayApiKey": "$KEY",
-  "inferenceGatewayAuthScheme": "bearer"
+  "inferenceGatewayAuthScheme": "bearer",
+  "isLocalDevMcpEnabled": false,
+  "disableAutoUpdates": true,
+  "desktopHome": "no-vm"
 }
 EOF
   chmod 600 "$lib/$id.json" "$lib/_meta.json" 2>/dev/null || true
