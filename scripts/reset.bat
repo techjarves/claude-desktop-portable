@@ -12,7 +12,8 @@ echo Kit folder: %KIT%
 echo.
 echo This will permanently DELETE:
 echo     runtime\   = Node, Python, Git, FreeLLMAPI and Claude Code for EVERY system (re-downloaded on next run)
-echo     data\      = Claude Code history and settings, logs, Claude Desktop import file
+echo     data\      = Claude Code history and settings, logs, Claude Desktop import file,
+echo                  and the kit's Claude Desktop window with its chats (close that window first)
 echo     workspace\ = YOUR PROJECT FILES in the kit. Copy anything you want to keep first!
 echo.
 echo KEPT: models\  (FreeLLMAPI database, provider keys, encryption key, unified key)

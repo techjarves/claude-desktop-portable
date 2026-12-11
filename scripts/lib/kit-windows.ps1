@@ -51,7 +51,8 @@ function Write-KV([string]$file, [string]$key, [string]$value) {
 try { $probe = Join-Path $Kit ".kit-write-test.$PID"; [IO.File]::WriteAllText($probe, 'x'); Remove-Item -LiteralPath $probe }
 catch { Fail "the kit folder is read-only here ($Kit)" }
 try {
-  $fs = (Get-Volume -DriveLetter $Kit.Substring(0, 1) -ErrorAction Stop).FileSystem
+  # DriveInfo answers at once; Get-Volume takes about 2 seconds.
+  $fs = ([IO.DriveInfo]$Kit.Substring(0, 3)).DriveFormat
   if ($fs -eq 'FAT32' -or $fs -eq 'FAT') { Warn 'This drive is FAT32: files over 4 GB fail and it is slow. exFAT is recommended.' }
 } catch { }
 foreach ($d in @("$Models\freellmapi", "$Data\logs", "$Data\run", "$Data\claude-config", "$Data\claude-desktop", $Work)) {
@@ -315,8 +316,9 @@ function Write-DesktopConfig {
 }
 function Show-DesktopHelp {
   Say ''
-  Say 'Use the gateway in Claude Desktop (optional, your choice)'
-  Say '  The kit does not change your Claude app. Claude Desktop has two modes: your normal'
+  Say 'Use the gateway in your own Claude Desktop (optional, your choice)'
+  Say '  Option 2 already opens a separate kit window that uses the gateway. Only do this if you'
+  Say '  want the gateway inside your normal Claude app. Claude Desktop has two modes: your normal'
   Say "  Claude.ai sign-in, or a third-party gateway. Each mode keeps its own chat list; switching"
   Say "  hides the other mode's chats but does not delete them, and you can switch back."
   Say '  To add the gateway: Claude Desktop > Developer > Configure Third-Party Inference >'
@@ -330,14 +332,15 @@ function Show-DesktopHelp {
   Say '  Keep this kit window open while you use it: the gateway runs here.'
   Say ''
 }
+# Is Claude Desktop installed? The program file is checked first (fast); the Start menu
+# (slower) catches installs whose program file cannot be read.
 function Find-Desktop {
-  $app = Get-StartApps -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'Claude' } | Select-Object -First 1
-  if ($app) { return "shell:AppsFolder\$($app.AppID)" }
-  $msix = Get-AppxPackage -Name 'Claude' -ErrorAction SilentlyContinue |
-    Where-Object { $_.PackageFamilyName -eq 'Claude_pzs8sxrjxfjjc' } | Select-Object -First 1
-  if ($msix) { return "shell:AppsFolder\$($msix.PackageFamilyName)!Claude" }
+  $exe = Find-DesktopExe
+  if ($exe) { return $exe }
   $exe = "$env:LOCALAPPDATA\AnthropicClaude\claude.exe"
   if (Test-Path -LiteralPath $exe) { return $exe }
+  $app = Get-StartApps -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'Claude' } | Select-Object -First 1
+  if ($app) { return "shell:AppsFolder\$($app.AppID)" }
 }
 
 function Install-Desktop {
@@ -351,7 +354,12 @@ function Install-Desktop {
     $url = "$($V['CLAUDE_DESKTOP_DOWNLOAD'])/win32/$arch/msix/latest/redirect"
     Say '    downloading Claude.msix ...'
     Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $package -TimeoutSec 600 | Out-Null
-    # Windows validates the MSIX signature and installs it for the current user.
+    # Check that Anthropic signed it before installing; Windows then validates it again and
+    # installs it for the current user only.
+    $sig = Get-AuthenticodeSignature -LiteralPath $package
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(^|, )O="?Anthropic, PBC"?(,|$)') {
+      throw "the downloaded package is not signed by Anthropic (signature: $($sig.Status))"
+    }
     if (-not (Find-Desktop)) { Add-AppxPackage -Path $package }
     Step 'Claude Desktop is installed.'
     return $true
@@ -363,13 +371,98 @@ function Install-Desktop {
   }
 }
 
+# The program file of the installed Claude Desktop: the MSIX (Store/installer) package first,
+# then the older per-user Squirrel install. Empty if neither is there.
+function Find-DesktopExe {
+  $msix = Get-AppxPackage -Name 'Claude' -ErrorAction SilentlyContinue |
+    Where-Object { $_.PackageFamilyName -eq 'Claude_pzs8sxrjxfjjc' } |
+    Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1
+  if ($msix) {
+    $exe = Join-Path $msix.InstallLocation 'app\claude.exe'
+    if (Test-Path -LiteralPath $exe) { return $exe }
+  }
+  $squirrel = Get-ChildItem -Directory -LiteralPath "$env:LOCALAPPDATA\AnthropicClaude" -Filter 'app-*' -ErrorAction SilentlyContinue |
+    Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'claude.exe') } |
+    Sort-Object { try { [version]$_.Name.Substring(4) } catch { [version]'0.0' } } -Descending | Select-Object -First 1
+  if ($squirrel) { return (Join-Path $squirrel.FullName 'claude.exe') }
+}
+
+# The kit window: a second Claude Desktop instance whose data lives in data\claude-desktop\windows\.
+# On Windows the app keeps gateway-mode data in %LOCALAPPDATA%\Claude-3p whatever --user-data-dir
+# says, and moves an old %APPDATA%\Claude-3p into it. So the kit starts claude.exe directly with
+# LOCALAPPDATA and APPDATA pointing into the kit, for that one process only. Your own Claude app,
+# its sign-in and its chats are separate and are never started or changed by the kit.
+$KitWin      = "$Data\claude-desktop\windows"
+$KitProfile  = "$KitWin\Claude"
+$KitLocal    = "$KitWin\LocalAppData"
+$KitRoaming  = "$KitWin\AppData"
+$Kit3p       = "$KitLocal\Claude-3p"
+
+function Test-KitWindowRunning {
+  $needle = "--user-data-dir=$KitProfile"
+  $procs = Get-CimInstance Win32_Process -Filter "Name = 'claude.exe'" -ErrorAction SilentlyContinue
+  foreach ($p in $procs) {
+    if ($p.CommandLine -and $p.CommandLine.IndexOf($needle, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+  }
+  return $false
+}
+
+# Point the kit window at the gateway. Written before every start because the app re-seals the
+# key for this computer, which another computer cannot read.
+# The kit window runs as your installed Claude package, so two settings keep it off shared state:
+#   isLocalDevMcpEnabled=false  otherwise it registers its Chrome-extension native host under
+#                               HKCU\Software\...\NativeMessagingHosts, pointing your browsers at the kit.
+#   disableAutoUpdates=true     otherwise it updates your installed Claude package (your own app
+#                               still updates itself as usual).
+function Write-KitWindowConfig {
+  $lib = "$Kit3p\configLibrary"
+  $idFile = "$Data\claude-desktop\kit-window-id"
+  $id = ''
+  if (Test-Path -LiteralPath $idFile) { $id = ([IO.File]::ReadAllText($idFile)).Trim() }
+  if ($id -notmatch '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') {
+    $id = [Guid]::NewGuid().ToString()
+    [IO.File]::WriteAllText($idFile, "$id`n", $Utf8)
+  }
+  foreach ($d in @($KitProfile, $KitRoaming, $lib)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
+  [IO.File]::WriteAllText("$lib\_meta.json",
+    "{`"appliedId`":`"$id`",`"entries`":[{`"id`":`"$id`",`"name`":`"FreeLLMAPI (portable kit)`",`"provider`":`"gateway`"}]}`n", $Utf8)
+  $json = "{`n  `"inferenceProvider`": `"gateway`",`n  `"inferenceGatewayBaseUrl`": `"$Base`",`n" +
+          "  `"inferenceGatewayApiKey`": `"$($script:Key)`",`n  `"inferenceGatewayAuthScheme`": `"bearer`",`n" +
+          "  `"isLocalDevMcpEnabled`": false,`n  `"disableAutoUpdates`": true`n}`n"
+  [IO.File]::WriteAllText("$lib\$id.json", $json, $Utf8)
+}
+
 function Open-Desktop {
+  if (-not $script:Key) { Warn 'Add your FreeLLMAPI key first (option 4).'; return }
   if (-not (Install-Desktop)) { return }
-  $app = Find-Desktop
-  if (-not $app) { Warn 'Claude Desktop could not be found after setup. Try opening Claude from the Start menu.'; return }
-  Step 'Opening Claude Desktop'
-  if ($app.StartsWith('shell:')) { Start-Process -FilePath 'explorer.exe' -ArgumentList $app }
-  else { Start-Process -FilePath $app }
+  $exe = Find-DesktopExe
+  if (-not $exe) {
+    Warn 'Claude Desktop is installed, but its program file could not be found, so the kit window cannot open.'
+    Show-DesktopHelp
+    return
+  }
+  # Never start a second copy on the same data folder: two copies writing the same chats can damage them.
+  if (Test-KitWindowRunning) { Say "The kit's Claude window is already open. Switch to it (it uses the gateway models)."; return }
+  try { Write-KitWindowConfig } catch { Warn "Could not write the kit window settings in ${Kit3p}: $($_.Exception.Message)"; return }
+  Step "Opening the kit's Claude window (gateway $Base)"
+  Say  "    Data folder: $KitWin"
+  Say  '    Your own Claude app is not changed and keeps its own chats.'
+  # Start claude.exe itself (not the Start-menu entry): only a direct start passes the environment on.
+  # Its output goes to a log file; otherwise it holds on to this console and prints into the menu.
+  $set  = @{ LOCALAPPDATA = $KitLocal; APPDATA = $KitRoaming }
+  $drop = @('ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'CLAUDE_CONFIG_DIR', 'CLAUDE_USER_DATA_DIR')
+  $saved = @{}
+  foreach ($n in @($set.Keys) + $drop) { $saved[$n] = [Environment]::GetEnvironmentVariable($n, 'Process') }
+  try {
+    foreach ($n in $set.Keys) { [Environment]::SetEnvironmentVariable($n, $set[$n], 'Process') }
+    foreach ($n in $drop) { [Environment]::SetEnvironmentVariable($n, $null, 'Process') }
+    Start-Process -FilePath $exe -ArgumentList "`"--user-data-dir=$KitProfile`"" -WorkingDirectory $KitWin `
+      -RedirectStandardOutput "$Data\logs\claude-desktop.log" -RedirectStandardError "$Data\logs\claude-desktop-errors.log" | Out-Null
+  } catch {
+    Warn "Could not start Claude Desktop ($exe): $($_.Exception.Message)"; Show-DesktopHelp
+  } finally {
+    foreach ($n in $saved.Keys) { [Environment]::SetEnvironmentVariable($n, $saved[$n], 'Process') }
+  }
 }
 
 # ---------- Claude Code terminal (isolated from your own %USERPROFILE%\.claude) ----------
@@ -380,7 +473,7 @@ function Open-KitTerminal {
     '@echo off', 'title Claude Code (portable kit)',
     "set `"PATH=$RT\bin;$RT\git\cmd;%PATH%`"",
     "set `"ANTHROPIC_BASE_URL=$Base`"",
-    "set `"ANTHROPIC_AUTH_TOKEN=$($script:Key)`"",
+    "set `"ANTHROPIC_AUTH_TOKEN=$($script:Key)`"", 'set "ANTHROPIC_API_KEY="',
     "set `"CLAUDE_CONFIG_DIR=$Data\claude-config`"",
     "set `"CLAUDE_CODE_GIT_BASH_PATH=$RT\git\bin\bash.exe`"",
     'set "CLAUDE_CODE_AUTO_MODE_SERVER=0"', 'set "DISABLE_AUTOUPDATER=1"',
@@ -403,10 +496,10 @@ try {
     Say ''
     Say "Claude Code portable kit  ($Plat, gateway $Base)"
     Say '  [1] Open the FreeLLMAPI dashboard (providers, keys, models)'
-    Say '  [2] Open Claude Desktop'
+    Say "  [2] Open the kit's Claude Desktop window (uses the gateway; chats stay in the kit)"
     Say '  [3] Claude Code terminal (uses the gateway)'
     Say '  [4] Set or change the FreeLLMAPI key'
-    Say '  [5] How to use the gateway in Claude Desktop'
+    Say '  [5] How to use the gateway in your own Claude Desktop instead'
     Say '  [q] Stop the gateway and quit'
     $c = Read-Host 'Choice'
     switch ($c) {

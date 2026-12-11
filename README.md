@@ -26,7 +26,7 @@ You can keep the folder on a USB stick, an external disk or an internal drive. S
 ## Highlights
 
 - **One folder, three systems.** The same folder runs on Windows, macOS (Apple Silicon and Intel) and Linux (x64 and arm64).
-- **Set up once per system.** The first run on a system downloads only that system's tools. Later runs start in about 3 seconds.
+- **Set up once per system.** The first run on a system downloads only that system's tools. Later runs start in about 3–4 seconds.
 - **Copy it anywhere.** Drive letters, mount points and paths with spaces all work. Your keys and settings travel with the folder.
 - **Automatic Claude Desktop setup.** The launcher fetches the official installer for this computer when Claude Desktop is missing. Installing the Linux desktop app can require sudo.
 - **Your Claude app stays untouched.** Your Claude Desktop settings, sign-in and chats are left exactly as they are. The kit's Claude Code keeps its own history in the folder.
@@ -86,9 +86,9 @@ Keep the kit window open while you work, because the gateway runs there. Quit wi
 
 ## Claude Desktop: the kit window
 
-On **macOS and Linux**, menu option 2 opens a **second, separate Claude Desktop window**. It's already connected to the gateway, so there's nothing to import or sign in to.
+Menu option 2 opens a **second, separate Claude Desktop window**. It's already connected to the gateway, so there's nothing to import or sign in to.
 
-- It runs the installed Claude Desktop with its own data folder, `data/claude-desktop/<system>/`, on the drive. Its chats, projects and settings stay in the kit and move with the folder. They were tested surviving a move to another path and running from exFAT.
+- It runs the installed Claude Desktop with its own data folder, `data/claude-desktop/<system>/`, on the drive. Its chats, projects and settings stay in the kit and move with the folder. They were tested surviving a move to another path and running from exFAT (macOS), and a change of drive letter and path (Windows).
 - **Your own Claude app is not changed.** Its sign-in, settings and chats stay where they are. Both apps can run at the same time.
 - The kit writes the gateway settings into the kit window's folder before every start. The app locks the key to each computer's keychain, so a fresh copy is needed on every computer.
 - Keep the kit terminal open while you use the window, because the gateway runs there.
@@ -97,15 +97,17 @@ Things to know:
 
 | | |
 |---|---|
-| Drive space | The first chat downloads the app's Cowork VM image, about 7 GB, plus about 300 MB of Claude Code into the kit window's folder. Plan for **8–9 GB free**. To get the space back, close the window and delete `data/claude-desktop/<system>/Claude-3p/vm_bundles/`. The app downloads it again when needed. |
+| Drive space | The first chat downloads the app's Cowork VM image into the kit window's folder: about 7 GB on macOS, about 9.2 GB on Windows (the 7.8 GB disk image and a 1.4 GB compressed copy). Claude Code adds about 300 MB on macOS and 600 MB on Windows. Plan for **8–9 GB free on macOS and 10–11 GB on Windows**. To get the space back, close the window and delete `data/claude-desktop/mac/Claude-3p/vm_bundles/` or `data\claude-desktop\windows\LocalAppData\Claude-3p\vm_bundles\`. The app downloads it again when needed. |
 | macOS Dock | If only the kit window is running, clicking the Claude icon brings up the kit window. To open your normal app as well, quit the kit window first, or run `open -n -a Claude`. |
 | macOS logs | Claude Desktop always writes its gateway-mode logs to `~/Library/Logs/Claude-3p`, and the kit can't change that. These are log files only, not chats or settings. |
-| Windows | Claude Desktop on Windows always keeps gateway-mode data in `%LOCALAPPDATA%\Claude-3p`, whatever data folder it's given. So on Windows, option 2 opens your normal app, and you connect it by hand (below). |
+| Windows | Claude Desktop on Windows keeps gateway-mode data in `%LOCALAPPDATA%\Claude-3p`, whatever data folder it's given. So the kit starts the installed `claude.exe` directly, with `LOCALAPPDATA` and `APPDATA` pointing into `data\claude-desktop\windows\` for that one process. Your own `Claude-3p` folder, sign-in and chats are not touched. The kit window has local MCP servers and auto-updates turned off: otherwise it would point your browsers' Claude extension at the drive and update your installed app. Your own app still updates itself. |
+| Windows: shared files | The kit window runs as your installed Claude package. The only shared files it was seen writing are the graphics driver's shader cache in `%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc\LocalCache\LocalLow` (cache files, also used by your own app). Its own messages go to `data\logs\claude-desktop*.log`. Tested with the Microsoft Store/MSIX install; the older per-user install in `%LOCALAPPDATA%\AnthropicClaude` is supported by the script but not yet tested. |
+| Windows: long paths | The kit window creates paths longer than 260 characters, which some copy tools refuse. To copy or move the kit, use `robocopy <from> <to> /E`. `scripts\reset.bat` deletes them correctly. |
 | Reset | The kit window's chats live in `data/`, so a reset deletes them. Close the kit window before you reset. |
 
 ### Use the gateway in your own Claude Desktop instead (manual)
 
-If you'd rather have the gateway in your normal app (this is the only way on Windows):
+If you'd rather have the gateway in your normal app:
 
 1. Open **Claude Desktop → Developer → Configure Third-Party Inference**.
 2. Choose **Import configuration** and select `data/claude-desktop/freellmapi-gateway.json`. The kit writes this file. Or enter the values by hand:
@@ -129,7 +131,7 @@ If the Desktop install fails, the rest of the kit remains available. Choose **op
 ## Moving between computers
 
 - **Same system type:** the portable runtime is ready. On a new computer, setup installs Claude Desktop if it is missing.
-- **New system type:** the first run builds `runtime/<new-system>/` once. Your FreeLLMAPI account, provider keys and Claude Code history come with you. The kit window keeps one data folder per system (`data/claude-desktop/mac/`, `linux/`), so its chats move between Macs, or between Linux PCs, but not from a Mac to Linux.
+- **New system type:** the first run builds `runtime/<new-system>/` once. Your FreeLLMAPI account, provider keys and Claude Code history come with you. The kit window keeps one data folder per system (`data/claude-desktop/mac/`, `linux/`, `windows/`), so its chats move between Macs, between Linux PCs or between Windows PCs, but not from one system type to another.
 - **One computer at a time.** The gateway's database must not be opened twice. If the kit wasn't shut down cleanly elsewhere, it warns you before continuing.
 
 ## Folder layout
@@ -226,12 +228,13 @@ Alpine and other musl-based distributions aren't supported. On macOS, an NTFS dr
 |---|---|
 | macOS (Apple Silicon) | Tested end-to-end from an exFAT drive: setup, resume, gateway, Claude Code, relocation, reset |
 | macOS kit window (option 2) | Tested on Apple Silicon: separate instance, gateway mode, chats kept after moving the folder, runs from exFAT |
-| Automatic Claude Desktop install | Implemented; not yet tested on any system |
+| Windows 11 (x64) | Tested end-to-end on an NTFS drive: first-time setup (about 5 minutes), second launch (about 4 seconds), gateway start/stop and reuse, port-in-use error, key prompt, Claude Code terminal (option 3), reset (keeps `models\`). Not yet tested from an exFAT USB drive. |
+| Windows kit window (option 2) | Tested with Claude Desktop 19.9903.1 (MSIX): separate instance next to your own app, gateway mode (requests show in FreeLLMAPI), "already open" check, chats kept after closing and after a drive-letter/path change, your own Claude folders, `Claude-3p` and registry unchanged. Not yet tested: the older `AnthropicClaude` install, a full Cowork VM session. |
+| Automatic Claude Desktop install | Windows: download and Anthropic signature check tested; the install step itself (`Add-AppxPackage`) not run, because Claude was already installed. macOS and Linux: not yet tested |
 | macOS (Intel) | Same scripts as Apple Silicon; not yet tested on Intel hardware |
 | Linux | Implemented; not yet tested |
-| Windows | Implemented; not yet tested |
 
-Bug reports and pull requests are welcome, especially test results from Windows and Linux.
+Bug reports and pull requests are welcome, especially test results from Linux.
 
 ## Credits
 
