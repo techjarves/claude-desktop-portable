@@ -414,6 +414,9 @@ function Test-KitWindowRunning {
 #                               HKCU\Software\...\NativeMessagingHosts, pointing your browsers at the kit.
 #   disableAutoUpdates=true     otherwise it updates your installed Claude package (your own app
 #                               still updates itself as usual).
+#   desktopHome=no-vm           chat without the Cowork VM. The VM service is a Windows service that
+#                               looks for the VM in your real %LOCALAPPDATA%\Claude-3p, not the kit's,
+#                               so the VM cannot start from the kit (and would download ~9 GB for nothing).
 function Write-KitWindowConfig {
   $lib = "$Kit3p\configLibrary"
   $idFile = "$Data\claude-desktop\kit-window-id"
@@ -428,7 +431,7 @@ function Write-KitWindowConfig {
     "{`"appliedId`":`"$id`",`"entries`":[{`"id`":`"$id`",`"name`":`"FreeLLMAPI (portable kit)`",`"provider`":`"gateway`"}]}`n", $Utf8)
   $json = "{`n  `"inferenceProvider`": `"gateway`",`n  `"inferenceGatewayBaseUrl`": `"$Base`",`n" +
           "  `"inferenceGatewayApiKey`": `"$($script:Key)`",`n  `"inferenceGatewayAuthScheme`": `"bearer`",`n" +
-          "  `"isLocalDevMcpEnabled`": false,`n  `"disableAutoUpdates`": true`n}`n"
+          "  `"isLocalDevMcpEnabled`": false,`n  `"disableAutoUpdates`": true,`n  `"desktopHome`": `"no-vm`"`n}`n"
   [IO.File]::WriteAllText("$lib\$id.json", $json, $Utf8)
 }
 
