@@ -214,6 +214,8 @@ Alpine and other musl-based distributions aren't supported. On macOS, an NTFS dr
 | `529 Overloaded` / `no_providers_configured` | Add at least one provider key on the dashboard's **Keys** page. |
 | Linux: `Permission denied` when starting tools | The drive is mounted `noexec`. Remount it without that option. |
 | Windows: the script is blocked | Right-click `windows.bat` → **Properties** → **Unblock**. |
+| Windows: `git` says `detected dubious ownership` on the drive | exFAT does not record file owners, so git refuses to work in a clone there. Run `git config --global --add safe.directory <drive>:/<kit folder>` once (for example `D:/claude-kit`). Only needed for `git pull`; the kit itself does not use git on its own folder. |
+| The drive disconnected while the kit was running | Unplug and replug it (try another USB port), then run the launcher again. Setup resumes, and `scripts\reset.bat` clears anything left half-written. |
 | Setup stopped halfway | Run the launcher again. It resumes from the step that failed. |
 | Anything else | Check `data/logs/freellmapi.log`. |
 
@@ -229,7 +231,7 @@ Alpine and other musl-based distributions aren't supported. On macOS, an NTFS dr
 |---|---|
 | macOS (Apple Silicon) | Tested end-to-end from an exFAT drive: setup, resume, gateway, Claude Code, relocation, reset |
 | macOS kit window (option 2) | Tested on Apple Silicon: separate instance, gateway mode, chats kept after moving the folder, runs from exFAT |
-| Windows 11 (x64) | Tested end-to-end on an NTFS drive: first-time setup (about 5 minutes), second launch (about 4 seconds), gateway start/stop and reuse, port-in-use error, key prompt, Claude Code terminal (option 3), reset (keeps `models\`). Not yet tested from an exFAT USB drive. |
+| Windows 11 (x64) | Tested end-to-end on an NTFS drive: first-time setup (about 5 minutes), second launch (about 4 seconds), gateway start/stop and reuse, port-in-use error, key prompt, Claude Code terminal (option 3), reset (keeps `models\`). Also tested from a `git clone` on an exFAT USB 3.2 stick (SanDisk, 57 GB): setup about 11 minutes, second launch about 3.5 seconds, Claude Code terminal, kit window, reset (about 2 minutes). |
 | Windows kit window (option 2) | Tested with Claude Desktop 19.9903.1 (MSIX): separate instance next to your own app, gateway mode (requests show in FreeLLMAPI), "already open" check, chats kept after closing and after a drive-letter/path change, your own Claude folders, `Claude-3p` and registry unchanged. Cowork VM: does not start from the kit (the VM service looks in your own `Claude-3p`), so it is turned off. Not yet tested: the older `AnthropicClaude` install. |
 | Automatic Claude Desktop install | Windows: download and Anthropic signature check tested; the install step itself (`Add-AppxPackage`) not run, because Claude was already installed. macOS and Linux: not yet tested |
 | macOS (Intel) | Same scripts as Apple Silicon; not yet tested on Intel hardware |

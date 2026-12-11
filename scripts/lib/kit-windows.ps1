@@ -80,7 +80,10 @@ function Get-Download([string]$url, [string]$out, [string]$sha) {
 function Copy-Tree([string]$src, [string]$dst) {
   $partial = "$dst.partial"
   if (Test-Path -LiteralPath $partial) { Remove-Tree $partial }
-  & robocopy.exe $src $partial /E /NFL /NDL /NJH /NJS /NP /R:2 /W:1 | Out-Null
+  # /R:0 /W:0: on exFAT robocopy cannot set the "archive" attribute on many files (ERROR 87). The
+  # file itself is copied and the exit code stays below 8, but every retry waits, which turned
+  # copying Node.js (2,000 files) to a USB stick from under a minute into more than an hour.
+  & robocopy.exe $src $partial /E /NFL /NDL /NJH /NJS /NP /R:0 /W:0 | Out-Null
   if ($LASTEXITCODE -ge 8) { Fail "copy to the kit failed (robocopy code $LASTEXITCODE; is the drive full?)" }
   if (Test-Path -LiteralPath $dst) { Remove-Tree $dst }
   Rename-Item -LiteralPath $partial -NewName (Split-Path $dst -Leaf)
@@ -89,7 +92,8 @@ function Remove-Tree([string]$path) {
   # rmdir alone fails on paths longer than 260 characters; mirroring an empty folder does not.
   $empty = Join-Path $env:TEMP "claude-kit-empty-$PID"
   New-Item -ItemType Directory -Force -Path $empty | Out-Null
-  & robocopy.exe $empty $path /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+  # /R:1 /W:1: robocopy's default is a million retries 30 seconds apart, so one locked file would hang it.
+  & robocopy.exe $empty $path /MIR /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
   Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath $empty -Force -ErrorAction SilentlyContinue
 }
