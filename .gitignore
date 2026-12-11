@@ -1,0 +1,9 @@
+# Created by the kit at run time. Never commit these:
+# models/ holds your provider API keys and the key that decrypts them.
+/runtime/
+/models/
+/data/
+/workspace/
+.kit-write-test.*
+.DS_Store
+._*
