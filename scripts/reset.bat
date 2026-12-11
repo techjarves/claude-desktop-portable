@@ -40,7 +40,7 @@ for %%T in (runtime data workspace) do (
   if exist "%KIT%\%%T" (
     echo Deleting %%T\ ...
     rem robocopy /MIR with an empty folder also removes paths longer than 260 characters.
-    robocopy "%EMPTY%" "%KIT%\%%T" /MIR /NFL /NDL /NJH /NJS /NP >nul
+    robocopy "%EMPTY%" "%KIT%\%%T" /MIR /NFL /NDL /NJH /NJS /NP /R:1 /W:1 >nul
     rmdir /s /q "%KIT%\%%T" 2>nul
     if exist "%KIT%\%%T" echo   could not delete everything in %%T\ ^(is a program still using it?^)
   )
